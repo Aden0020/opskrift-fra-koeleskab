@@ -1,4 +1,5 @@
 import json
+from typing import Optional
 
 import requests
 
@@ -14,7 +15,7 @@ class RecipeServiceError(Exception):
 class RecipeService:
     """Bindeled mellem controller og Mistral API. Al AI-logik samlet ét sted."""
 
-    def __init__(self, api_key: str | None = None):
+    def __init__(self, api_key: Optional[str] = None):
         self.api_key = api_key or Config.MISTRAL_API_KEY
 
     def suggest_recipes(self, raw_ingredients: list[str], count: int = 3) -> list[Recipe]:
