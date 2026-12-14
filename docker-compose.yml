@@ -1,0 +1,25 @@
+services:
+  backend:
+    build: .
+    command: python run.py
+    ports:
+      - "5050:5050"
+    environment:
+      FLASK_HOST: "0.0.0.0"
+      FLASK_DEBUG: "false"
+      DATABASE_PATH: "/app/data/favorites.db"
+    volumes:
+      - favorites-data:/app/data
+
+  frontend:
+    build: .
+    command: streamlit run frontend/streamlit_app.py --server.port 8501 --server.address 0.0.0.0
+    ports:
+      - "8502:8501"
+    environment:
+      API_URL: "http://backend:5050/api"
+    depends_on:
+      - backend
+
+volumes:
+  favorites-data:

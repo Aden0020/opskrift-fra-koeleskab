@@ -1,7 +1,11 @@
+import os
+
 import requests
 import streamlit as st
 
-API_URL = "http://127.0.0.1:5050/api"
+# Lokalt peger den på backend på localhost; i Docker sætter compose den til
+# "http://backend:5050/api", hvor "backend" er servicenavnet på det interne netværk.
+API_URL = os.environ.get("API_URL", "http://127.0.0.1:5050/api")
 
 st.set_page_config(page_title="Opskrift fra køleskabet", page_icon="🥘")
 st.title("🥘 Opskrift fra køleskabet")
@@ -27,7 +31,7 @@ with tab_suggest:
                         f"{API_URL}/recipes/suggest", json={"ingredients": ingredients}, timeout=30
                     )
                 except requests.RequestException:
-                    st.error("Kunne ikke kontakte backend. Kører den på http://127.0.0.1:5050?")
+                    st.error(f"Kunne ikke kontakte backend på {API_URL}. Kører den?")
                     response = None
 
             if response is not None:
@@ -53,7 +57,7 @@ with tab_favorites:
         response = requests.get(f"{API_URL}/favorites", timeout=10)
         favorites = response.json().get("favorites", []) if response.status_code == 200 else []
     except requests.RequestException:
-        st.error("Kunne ikke kontakte backend. Kører den på http://127.0.0.1:5050?")
+        st.error(f"Kunne ikke kontakte backend på {API_URL}. Kører den?")
         favorites = []
 
     if not favorites:

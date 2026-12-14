@@ -83,9 +83,35 @@ tests/
   test_favorite_repository.py
   test_recipe_service.py
 run.py                         # Starter Flask-serveren
+Dockerfile                     # Fælles image for både backend og frontend
+docker-compose.yml             # Starter begge services og kobler dem sammen
 ```
 
-## Kom i gang
+## Kom i gang med Docker (anbefalet — ingen Python nødvendig)
+
+Den nemmeste måde at køre appen på, da man kun behøver Docker installeret:
+
+```bash
+git clone https://github.com/Aden0020/opskrift-fra-koeleskab.git
+cd opskrift-fra-koeleskab
+docker compose up --build
+```
+
+Åbn derefter **http://localhost:8502** i browseren. Backend kører på
+`http://localhost:5050`. Stop med `Ctrl+C`, eller fjern alt igen med:
+
+```bash
+docker compose down -v
+```
+
+`docker-compose.yml` starter to containere — én for Flask-backend'en og én
+for Streamlit-frontend'en — der taler sammen over et internt Docker-netværk
+(frontend'en kalder backend'en på adressen `http://backend:5050`, hvor
+`backend` er servicenavnet fra `docker-compose.yml`, ikke `localhost`).
+Favoritterne gemmes i et navngivet volume (`favorites-data`), så de ikke
+forsvinder når containeren genstartes.
+
+## Kom i gang uden Docker (lokal udvikling)
 
 ### 1. Installér dependencies
 
@@ -152,4 +178,6 @@ Projektet er bygget i feature-branches, der er merget ind i `main` ét lag ad
 gangen: `chore/project-setup` → `feature/models` → `feature/recipe-service` →
 `feature/flask-api` → `feature/streamlit-frontend` → `fix/python39-compat` →
 `feature/tests` → `docs/readme` → `feature/mock-recipe-data` (erstattede det
-oprindelige LLM-kald med et fast, fiktivt opskriftskatalog).
+oprindelige LLM-kald med et fast, fiktivt opskriftskatalog) →
+`fix/port-conflicts` → `feature/docker` (tilføjede Docker-opsætning så appen
+kan køres uden lokal Python-installation).
