@@ -103,7 +103,9 @@ Ingen API-nøgle eller `.env`-fil nødvendig — appen virker helt offline.
 python run.py
 ```
 
-Kører på `http://localhost:5000`.
+Kører på `http://127.0.0.1:5050` (ikke port 5000 — den bruges ofte af macOS'
+egen AirPlay-modtager, hvilket giver et forvirrende 403-svar i stedet for en
+fejl om optaget port). Sæt evt. `FLASK_PORT` i miljøet for at bruge en anden.
 
 ### 3. Start frontend (Streamlit) — i en ny terminal
 
@@ -112,7 +114,12 @@ source .venv/bin/activate
 streamlit run frontend/streamlit_app.py
 ```
 
-Åbner automatisk i browseren, typisk på `http://localhost:8501`.
+Åbner automatisk i browseren, typisk på `http://localhost:8501`. Hvis den
+port allerede er optaget af et andet projekt, så kør i stedet:
+
+```bash
+streamlit run frontend/streamlit_app.py --server.port 8502
+```
 
 ## Kør tests
 
