@@ -1,12 +1,17 @@
 # 🥘 Opskrift fra køleskabet
 
 Eksamensprojekt. En applikation der foreslår opskrifter ud fra de ingredienser,
-du allerede har derhjemme, ved hjælp af en AI-model (Mistral). Du kan gemme dine
-yndlingsforslag som favoritter.
+du allerede har derhjemme. Du kan gemme dine yndlingsforslag som favoritter.
 
 **Problem den løser:** madspild og uinspireret madlavning. I stedet for at søge
 efter en opskrift og så opdage du mangler halvdelen af ingredienserne, tager
 appen udgangspunkt i det, du *allerede har*.
+
+**Ingen AI/LLM:** opskriftsforslagene kommer fra et fast katalog af opskrifter
+(`backend/data/recipe_catalog.py`). `RecipeService` matcher dine ingredienser
+mod kataloget og rangerer resultaterne efter, hvor mange ingredienser du
+allerede har til hver opskrift. Det gør appen 100% offline, deterministisk og
+nem at teste — og nem at forklare, fordi der ikke er en sort boks involveret.
 
 ## Arkitektur
 
@@ -14,23 +19,26 @@ Applikationen er delt i to selvstændige processer, og backend følger
 MVC-mønsteret (Model-View-Controller) for at adskille ansvar:
 
 ```
-┌─────────────────┐        HTTP/JSON        ┌──────────────────────────────┐
-│    Streamlit     │ ───────────────────────▶│            Flask              │
-│   (frontend/)     │                        │          (backend/)            │
-│                   │                        │                                │
-│  = View           │                        │  controllers/  = Controller   │
-│  Viser data,       │                        │   modtager HTTP-kald,         │
-│  sender requests,  │                        │   validerer input, returnerer │
-│  indeholder ingen   │                        │   JSON                        │
-│  forretningslogik  │                        │                                │
-│                   │                        │  services/     = (mellem C/M)  │
-│                   │                        │   RecipeService kalder Mistral │
-│                   │                        │   API og bygger Recipe-objekter│
-│                   │                        │                                │
-│                   │                        │  models/       = Model         │
-│                   │                        │   Ingredient, Recipe (domæne), │
-│                   │                        │   FavoriteRepository (SQLite)  │
-└─────────────────┘                        └──────────────────────────────┘
+┌───────────────────┐        HTTP/JSON        ┌───────────────────────────────┐
+│     Streamlit      │ ───────────────────────▶│             Flask              │
+│    (frontend/)      │                        │           (backend/)            │
+│                     │                        │                                 │
+│  = View             │                        │  controllers/  = Controller    │
+│  Viser data,         │                        │   modtager HTTP-kald,          │
+│  sender requests,    │                        │   validerer input, returnerer  │
+│  indeholder ingen     │                        │   JSON                         │
+│  forretningslogik    │                        │                                 │
+│                     │                        │  services/     = matcher/ranker │
+│                     │                        │   RecipeService sammenligner    │
+│                     │                        │   ingredienser mod kataloget     │
+│                     │                        │                                 │
+│                     │                        │  data/         = fast katalog   │
+│                     │                        │   recipe_catalog.py (fiktiv data)│
+│                     │                        │                                 │
+│                     │                        │  models/       = Model          │
+│                     │                        │   Ingredient, Recipe (domæne),  │
+│                     │                        │   FavoriteRepository (SQLite)   │
+└───────────────────┘                        └───────────────────────────────┘
 ```
 
 **Hvorfor adskilt sådan?**
@@ -40,26 +48,31 @@ MVC-mønsteret (Model-View-Controller) for at adskille ansvar:
   klasse, der kender til SQL — hvis databasen skulle skiftes ud i morgen, er det
   den eneste fil, der skal ændres.
 - **Controller** (`backend/controllers/`) oversætter HTTP-forespørgsler til kald
-  på modellen/servicen og returnerer JSON. Ingen forretningslogik ligger her.
-- **View** (`frontend/streamlit_app.py`) ved intet om SQLite eller Mistral — den
-  taler kun med Flask-API'et over HTTP, ligesom enhver anden klient kunne gøre.
-- `backend/services/recipe_service.py` er et ekstra lag, fordi kald til et
-  eksternt AI-API er noget andet end at læse/skrive til en model — det gør koden
-  nemmere at teste (vi mocker HTTP-kaldet i stedet for modellen).
+  på servicen og returnerer JSON. Ingen forretningslogik ligger her.
+- **View** (`frontend/streamlit_app.py`) ved intet om SQLite eller hvordan
+  opskrifter findes — den taler kun med Flask-API'et over HTTP, ligesom enhver
+  anden klient kunne gøre.
+- `backend/services/recipe_service.py` holder selve matching-logikken adskilt
+  fra både data (`recipe_catalog.py`) og controller. Kataloget sendes ind via
+  konstruktøren (dependency injection), så tests kan bruge et lille test-katalog
+  i stedet for det rigtige — og kataloget kunne i princippet skiftes ud med en
+  database eller et eksternt API uden at controlleren skal ændres.
 
 ## Projektstruktur
 
 ```
 backend/
-  config.py                    # Al konfiguration (API-nøgle, DB-sti) ét sted
+  config.py                    # Konfiguration (DB-sti) ét sted
   database.py                  # SQLite-forbindelse og tabel-opsætning
   app.py                       # Flask app factory
+  data/
+    recipe_catalog.py           # Fast liste af fiktive opskrifter
   models/
     ingredient.py               # Ingredient (domæneobjekt)
     recipe.py                   # Recipe (domæneobjekt)
     favorite_repository.py      # Gemmer/henter/sletter favoritter i SQLite
   services/
-    recipe_service.py           # Bygger prompt, kalder Mistral API, parser svar
+    recipe_service.py           # Matcher og rangerer opskrifter fra kataloget
   controllers/
     recipe_controller.py        # POST /api/recipes/suggest
     favorite_controller.py      # GET/POST/DELETE /api/favorites
@@ -82,20 +95,9 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-### 2. Sæt din Mistral API-nøgle
+Ingen API-nøgle eller `.env`-fil nødvendig — appen virker helt offline.
 
-Kopiér `.env.example` til `.env` og indsæt din nøgle (kan oprettes gratis på
-[console.mistral.ai](https://console.mistral.ai/)):
-
-```bash
-cp .env.example .env
-```
-
-```
-MISTRAL_API_KEY=din_rigtige_nøgle
-```
-
-### 3. Start backend (Flask)
+### 2. Start backend (Flask)
 
 ```bash
 python run.py
@@ -103,7 +105,7 @@ python run.py
 
 Kører på `http://localhost:5000`.
 
-### 4. Start frontend (Streamlit) — i en ny terminal
+### 3. Start frontend (Streamlit) — i en ny terminal
 
 ```bash
 source .venv/bin/activate
@@ -118,21 +120,29 @@ streamlit run frontend/streamlit_app.py
 pytest
 ```
 
-Testene mocker både SQLite (via en midlertidig testdatabase) og Mistral API'et
-(via `monkeypatch`), så de kører hurtigt og uden en rigtig API-nøgle.
+Testene bruger et lille test-katalog (se `tests/test_recipe_service.py`) i
+stedet for det rigtige, så de er hurtige og uafhængige af produktionsdata.
 
 ## API-endpoints
 
 | Metode | Endpoint                  | Beskrivelse                              |
 |--------|----------------------------|-------------------------------------------|
-| POST   | `/api/recipes/suggest`     | Modtager `{"ingredients": [...]}`, returnerer opskriftsforslag |
+| POST   | `/api/recipes/suggest`     | Modtager `{"ingredients": [...]}`, returnerer matchende opskrifter fra kataloget |
 | GET    | `/api/favorites`           | Returnerer alle gemte favoritter          |
 | POST   | `/api/favorites`           | Gemmer en opskrift som favorit            |
 | DELETE | `/api/favorites/<id>`      | Sletter en favorit                        |
+
+## Begrænsninger
+
+Matchingen er baseret på eksakt tekststreng (normaliseret til små bogstaver),
+ikke fuzzy matching — "tomat" matcher ikke "tomater". Det er en bevidst
+afgrænsning for at holde løsningen simpel og 100% forklarbar; en oplagt
+fremtidig forbedring er at normalisere ental/flertal eller bruge synonymer.
 
 ## Git-workflow
 
 Projektet er bygget i feature-branches, der er merget ind i `main` ét lag ad
 gangen: `chore/project-setup` → `feature/models` → `feature/recipe-service` →
-`feature/flask-api` → `feature/streamlit-frontend` → `feature/tests` →
-`docs/readme`.
+`feature/flask-api` → `feature/streamlit-frontend` → `fix/python39-compat` →
+`feature/tests` → `docs/readme` → `feature/mock-recipe-data` (erstattede det
+oprindelige LLM-kald med et fast, fiktivt opskriftskatalog).

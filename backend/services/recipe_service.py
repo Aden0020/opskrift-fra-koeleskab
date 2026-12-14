@@ -1,74 +1,54 @@
-import json
 from typing import Optional
 
-import requests
-
-from backend.config import Config
+from backend.data.recipe_catalog import RECIPE_CATALOG
 from backend.models.ingredient import Ingredient
 from backend.models.recipe import Recipe
 
 
 class RecipeServiceError(Exception):
-    """Kastes når noget går galt med at hente eller forstå opskrifter."""
+    """Kastes når brugerens input ikke kan bruges til at finde opskrifter."""
 
 
 class RecipeService:
-    """Bindeled mellem controller og Mistral API. Al AI-logik samlet ét sted."""
+    """Matcher brugerens ingredienser mod et fast katalog af opskrifter.
 
-    def __init__(self, api_key: Optional[str] = None):
-        self.api_key = api_key or Config.MISTRAL_API_KEY
+    Kataloget sendes ind via konstruktøren (dependency injection), så det
+    nemt kan skiftes ud i tests eller hvis data senere skal komme et andet
+    sted fra — uden at controlleren, der bruger RecipeService, skal ændres.
+    """
 
-    def suggest_recipes(self, raw_ingredients: list[str], count: int = 3) -> list[Recipe]:
+    def __init__(self, catalog: Optional[list] = None):
+        self.catalog = catalog if catalog is not None else RECIPE_CATALOG
+
+    def suggest_recipes(self, raw_ingredients: list, count: int = 3) -> list:
         ingredients = [Ingredient(name) for name in raw_ingredients if name.strip()]
 
         if not ingredients:
             raise RecipeServiceError("Du skal angive mindst én ingrediens.")
 
-        prompt = self._build_prompt(ingredients, count)
-        response_text = self._call_mistral(prompt)
-        return self._parse_recipes(response_text)
+        user_ingredient_names = {ingredient.name for ingredient in ingredients}
+
+        matches = []
+        for entry in self.catalog:
+            match = self._match_entry(entry, user_ingredient_names)
+            if match is not None:
+                matches.append(match)
+
+        matches.sort(key=lambda recipe: len(recipe.ingredients_used), reverse=True)
+        return matches[:count]
 
     @staticmethod
-    def _build_prompt(ingredients: list[Ingredient], count: int) -> str:
-        ingredient_list = ", ".join(ingredient.name for ingredient in ingredients)
-        return (
-            f"Jeg har følgende ingredienser derhjemme: {ingredient_list}. "
-            f"Foreslå {count} opskrifter jeg kan lave, helst hvor jeg bruger flest "
-            "af ingredienserne. Svar KUN med gyldig JSON, ingen forklaring udenom, "
-            "i præcis dette format: "
-            '{"recipes": [{"title": "...", "instructions": ["trin 1", "trin 2"], '
-            '"ingredients_used": ["..."], "ingredients_missing": ["..."]}]}'
+    def _match_entry(entry: dict, user_ingredient_names: set) -> Optional[Recipe]:
+        recipe_ingredient_names = {Ingredient(name).name for name in entry["ingredients"]}
+        used = sorted(user_ingredient_names & recipe_ingredient_names)
+
+        if not used:
+            return None
+
+        missing = sorted(recipe_ingredient_names - user_ingredient_names)
+        return Recipe(
+            title=entry["title"],
+            instructions=entry["instructions"],
+            ingredients_used=used,
+            ingredients_missing=missing,
         )
-
-    def _call_mistral(self, prompt: str) -> str:
-        if not self.api_key:
-            raise RecipeServiceError("Mangler MISTRAL_API_KEY i miljøvariabler.")
-
-        headers = {
-            "Authorization": f"Bearer {self.api_key}",
-            "Content-Type": "application/json",
-        }
-        payload = {
-            "model": Config.MISTRAL_MODEL,
-            "messages": [{"role": "user", "content": prompt}],
-            "temperature": 0.7,
-        }
-
-        try:
-            response = requests.post(Config.MISTRAL_API_URL, headers=headers, json=payload, timeout=20)
-            response.raise_for_status()
-        except requests.RequestException as error:
-            raise RecipeServiceError(f"Kunne ikke kontakte Mistral API: {error}") from error
-
-        data = response.json()
-        return data["choices"][0]["message"]["content"]
-
-    @staticmethod
-    def _parse_recipes(response_text: str) -> list[Recipe]:
-        try:
-            data = json.loads(response_text)
-        except json.JSONDecodeError as error:
-            raise RecipeServiceError("Kunne ikke læse svaret fra AI'en som JSON.") from error
-
-        recipe_entries = data.get("recipes", [])
-        return [Recipe.from_dict(entry) for entry in recipe_entries]

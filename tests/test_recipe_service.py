@@ -1,74 +1,73 @@
-import json
-
 import pytest
 
 from backend.services.recipe_service import RecipeService, RecipeServiceError
 
-
-class FakeResponse:
-    def __init__(self, payload, status_code=200):
-        self._payload = payload
-        self.status_code = status_code
-
-    def raise_for_status(self):
-        if self.status_code >= 400:
-            raise RuntimeError("HTTP fejl")
-
-    def json(self):
-        return self._payload
-
-
-def _fake_mistral_response(content: str) -> FakeResponse:
-    return FakeResponse({"choices": [{"message": {"content": content}}]})
+TEST_CATALOG = [
+    {
+        "title": "Æggekage",
+        "ingredients": ["æg", "mel", "mælk"],
+        "instructions": ["Pisk æg, mel og mælk", "Steg på panden"],
+    },
+    {
+        "title": "Omelet",
+        "ingredients": ["æg", "ost"],
+        "instructions": ["Pisk æg", "Steg og drys med ost"],
+    },
+    {
+        "title": "Frugtsalat",
+        "ingredients": ["æble", "banan"],
+        "instructions": ["Skær frugten i stykker", "Bland og server"],
+    },
+]
 
 
 def test_suggest_recipes_raises_without_ingredients():
-    service = RecipeService(api_key="dummy")
+    service = RecipeService(catalog=TEST_CATALOG)
 
     with pytest.raises(RecipeServiceError):
         service.suggest_recipes([])
 
 
-def test_suggest_recipes_raises_without_api_key():
-    service = RecipeService(api_key="")
+def test_suggest_recipes_finds_matching_recipes():
+    service = RecipeService(catalog=TEST_CATALOG)
 
-    with pytest.raises(RecipeServiceError):
-        service.suggest_recipes(["æg"])
+    recipes = service.suggest_recipes(["æg", "mel", "mælk"])
+
+    titles = [recipe.title for recipe in recipes]
+    assert "Æggekage" in titles
+    assert "Frugtsalat" not in titles
 
 
-def test_suggest_recipes_parses_valid_response(monkeypatch):
-    service = RecipeService(api_key="dummy-key")
-    valid_json = json.dumps(
-        {
-            "recipes": [
-                {
-                    "title": "Æggekage",
-                    "instructions": ["Pisk æggene", "Steg på panden"],
-                    "ingredients_used": ["æg"],
-                    "ingredients_missing": ["bacon"],
-                }
-            ]
-        }
-    )
+def test_suggest_recipes_ranks_best_match_first():
+    service = RecipeService(catalog=TEST_CATALOG)
 
-    monkeypatch.setattr(
-        "backend.services.recipe_service.requests.post",
-        lambda *args, **kwargs: _fake_mistral_response(valid_json),
-    )
+    recipes = service.suggest_recipes(["æg", "mel", "mælk"])
+
+    assert recipes[0].title == "Æggekage"
+    assert len(recipes[0].ingredients_used) == 3
+
+
+def test_suggest_recipes_fills_in_missing_ingredients():
+    service = RecipeService(catalog=TEST_CATALOG)
 
     recipes = service.suggest_recipes(["æg"])
+    omelet = next(recipe for recipe in recipes if recipe.title == "Omelet")
+
+    assert omelet.ingredients_used == ["æg"]
+    assert omelet.ingredients_missing == ["ost"]
+
+
+def test_suggest_recipes_respects_count_limit():
+    service = RecipeService(catalog=TEST_CATALOG)
+
+    recipes = service.suggest_recipes(["æg"], count=1)
 
     assert len(recipes) == 1
-    assert recipes[0].title == "Æggekage"
 
 
-def test_suggest_recipes_raises_on_invalid_json(monkeypatch):
-    service = RecipeService(api_key="dummy-key")
+def test_suggest_recipes_returns_empty_list_when_nothing_matches():
+    service = RecipeService(catalog=TEST_CATALOG)
 
-    monkeypatch.setattr(
-        "backend.services.recipe_service.requests.post",
-        lambda *args, **kwargs: _fake_mistral_response("ikke json"),
-    )
+    recipes = service.suggest_recipes(["enhjørningestøv"])
 
-    with pytest.raises(RecipeServiceError):
-        service.suggest_recipes(["æg"])
+    assert recipes == []
